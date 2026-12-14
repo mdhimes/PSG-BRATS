@@ -90,7 +90,8 @@ class pyspgRetrieval:
         U.make_dir(self.outputdir)
 
         # Check if config needs to be re-calculated before submitting to PSG
-        if any(x in self.pnames for x in U.kempton_keys):
+        self.kempton_indices = [i for i, x in enumerate(self.pnames) if x in U.kempton_keys]
+        if self.kempton_indices:
             self.watm = 'y'
         else:
             self.watm = None
@@ -259,7 +260,7 @@ class pyspgRetrieval:
             worker_id = (mp.current_process()._identity[0] - 1) % len(self.psg)
         except:
             worker_id = 0
-        self.update_config(params)
+        self.update_config(params, worker_id)
         res = self.run_forward(self.config, worker_id)['spectrum']
         if self.filters is None:
             ret = res[:,1] # Keep full resolution spectrum
@@ -271,7 +272,7 @@ class pyspgRetrieval:
                 ret[i] = np.sum(res[:,1][inonzero] * self.filters[i][:,1][inonzero])
                 if self.config['GENERATOR-RADUNITS'] in ['rel', 'rif', 'V']:
                     # Average over the filter
-                    ret[i] /= inonzero.size
+                    ret[i] /= self.filters[i][:,1][inonzero].sum()
         if manual_gc:
             gc.collect()
         return ret
@@ -287,14 +288,6 @@ class pyspgRetrieval:
         """
         if self.verb > 5:
             start = time.time()
-        cfg = copy.deepcopy(cfg)
-        if self.watm == 'y':
-            modcfg = self.psg[wid].run(cfg, watm=self.watm, otype='cfg')['config']
-            # Update the original config
-            modcfg = self.psg[wid].config_str_to_dict(modcfg)
-            for k in modcfg.keys():
-                if k in U.watm_config_keys:
-                    cfg[k] = modcfg[k]
         # Run the config
         result = self.psg[wid].run(cfg)
         if self.verb > 5:
@@ -302,17 +295,41 @@ class pyspgRetrieval:
             _ = U.tprint("Running config took {:.2g} sec".format(end-start))
         return result
 
-    def update_config(self, params):
+    def update_config(self, params, wid=0):
         """
         Updates the configuration file with the requested parameters.
 
         Inputs
         ------
         params: array, floats. Values for each grid parameter.
+        wid: int. Determines which PSG worker to use.
+                  Default: 0
         """
         if self.verb > 5:
             start = time.time()
+        
+        # Handle Kempton grid
+        if self.watm is not None:
+            self.config = copy.deepcopy(self.psg[wid].default_config)
+            for i in self.kempton_indices:
+                if self.log[i]:
+                    p = 10**params[i]
+                else:
+                    p = params[i]
+                self.update_kempton(self.pnames[i], p)
+            # Update the config
+            modcfg = self.psg[wid].run(self.config, watm=self.watm, otype='cfg')['config']
+            modcfg = self.psg[wid].config_str_to_dict(modcfg)
+            for k in modcfg.keys():
+                if k in U.watm_config_keys or any(k.startswith(key) for key in U.watm_config_keys
+                                                  if key.endswith('-')):
+                    self.config[k] = modcfg[k]
+        
+        # Handle non-Kempton params
         for i in range(len(params)):
+            if i in self.kempton_indices:
+                # Handled above
+                continue
             if self.log[i]:
                 p = 10**params[i]
             else:
@@ -322,10 +339,6 @@ class pyspgRetrieval:
             if self.pnames[i] in U.molecules:
                 self.update_molecule(self.pnames[i], p)
             
-            # Update atmospheric layers w/ Kempton chemistry model
-            elif self.pnames[i] in U.kempton_keys:
-                self.update_kempton(self.pnames[i], p)
-            
             # Update atmospheric layers w/ TEA chemistry model
             elif self.pnames[i] in U.tea_keys:
                 if i != self.iTEAmin:
@@ -334,15 +347,16 @@ class pyspgRetrieval:
                 self.update_tea(self.pnames[self.iTEA], params[self.iTEA])
 
             # Upate T(p) profile
-            elif self.pnames[i].replace('-', '_') in self.PTparams and \
-                 self.pnames[i] not in ['SURFACE-TEMPERATURE', 'ATMOSPHERE-PRESSURE']:
-                # We ignore SURFACE-TEMPERATURE and ATMOSPHERE-PRESSURE because they are 
-                # handled in the 'else' below, despite that they can be parameters for 
-                # T(p) functions
-                if i != self.iPTmin:
-                    # Already processed 
-                    continue
-                self.update_temperature(params[self.iPT])
+            elif self.PTfunc is not None:
+                if self.pnames[i].replace('-', '_') in self.PTparams and \
+                   self.pnames[i] not in ['SURFACE-TEMPERATURE', 'ATMOSPHERE-PRESSURE']:
+                    # We ignore SURFACE-TEMPERATURE and ATMOSPHERE-PRESSURE because they are 
+                    # handled in the 'else' below, despite that they can be parameters for 
+                    # T(p) functions
+                    if i != self.iPTmin:
+                        # Already processed 
+                        continue
+                    self.update_temperature(params[self.iPT])
             
             # Update config parameter
             else:
@@ -410,11 +424,9 @@ class pyspgRetrieval:
         # Get parameter index
         ipar = U.kempton_keys.index(par)
         # Update configuration file parameter
-        pars = self.config['ATMOSPHERE-ABUN'].split(',')
+        pars = self.config['ATMOSPHERE-STRUCTURE'].split(',')
         pars[ipar] = str(val)
-        self.config['ATMOSPHERE-ABUN'] = ','.join(pars)
-        if par == 'KEMPTON-TFILL' and pars[0] == 'isothermal':
-            self.config['SURFACE-TEMPERATURE'] = val
+        self.config['ATMOSPHERE-STRUCTURE'] = ','.join(pars)
 
     def update_tea(self, pars, vals):
         """
@@ -443,11 +455,15 @@ class pyspgRetrieval:
         Produces a plot of the best-fit spectrum with the data.
         """
         bestfit = self._worker(self.bestp, manual_gc=False)
+        self.update_config(self.bestp)
         cfg_str = self.psg[0].config_dict_to_str(self.config)
         with open(os.path.join(self.outputdir, 'bestfit.cfg'), 'w') as foo:
             foo.write(cfg_str)
-        plt.errorbar(self.wav, self.data, yerr=self.uncert, label='Data')
-        plt.plot(self.wavelength, bestfit, label='Best fit', lw=2, zorder=100)
+        plt.errorbar(self.wav, self.data, yerr=self.uncert, label='Data', zorder=10)
+        plt.plot(self.wav, bestfit, label='Best fit', lw=2, zorder=100)
+        if self.filters is not None:
+            fullres = self.run_forward(self.config)['spectrum'][:,1]
+            plt.plot(self.wavelength, fullres, label='Best fit, full resolution', lw=2, zorder=1)
         plt.legend(loc='best')
         plt.xlabel(U.wave_units[self.config['GENERATOR-RANGEUNIT']])
         plt.ylabel(U.rad_units[self.config['GENERATOR-RADUNITS']])

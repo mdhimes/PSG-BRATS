@@ -248,3 +248,14 @@ def spt(p, PT_T0, PT_DT_BOT_32, PT_DT_32_10, PT_DT_10_0, PT_DT_0_1,
     return gaussian_filter1d(T, sigma=sig, mode='nearest')
 
 
+def loglinear(p, SURFACE_TEMPERATURE, PT_LOGLIN_T1, ATMOSPHERE_PRESSURE, PT_LOGLIN_DELTAP):
+    logp0 = np.log(ATMOSPHERE_PRESSURE)
+    logp1 = logp0 - PT_LOGLIN_DELTAP
+    frac1 = np.log(p) - logp0
+    frac2 = logp1 - logp0
+    T = SURFACE_TEMPERATURE + ((PT_LOGLIN_T1-SURFACE_TEMPERATURE)*(frac1/frac2))
+    T[np.where(np.log(p)<logp1)] = PT_LOGLIN_T1
+    return T
+ 
+ 
+ 

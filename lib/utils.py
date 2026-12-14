@@ -127,9 +127,9 @@ aerosols = ['5_Myhre_HNO3_273K_54p_HRI',
             '4_CRISM_Wolff']
 
 watm_config_keys = ['ATMOSPHERE-STRUCTURE', 'ATMOSPHERE-WEIGHT', 'ATMOSPHERE-ABUN', 'ATMOSPHERE-LAYERS-MOLECULES', 
-                    'SURFACE-TEMPERATURE'] + ['ATMOSPHERE-LAYER-'+str(i+1) for i in range(300)]
+                    'SURFACE-TEMPERATURE', 'ATMOSPHERE-LAYER-']
 
-kempton_keys = ['KEMPTON-PROFILE', 'KEMPTON-TFILL', 'KEMPTON-TYPE', 'KEMPTON-VAL']
+kempton_keys = ['KEMPTON-MODEL', 'KEMPTON-PROFILE', 'KEMPTON-TFILL', 'KEMPTON-TYPE', 'KEMPTON-VAL']
 
 tea_molecules = ['H', 'He', 'C', 'N', 'O', 'Na', 'K', 'H2', 'CO', 'CO2', 
                  'CH4', 'H2O', 'N2', 'NH3', 'HCN', 'C2H2', 'C2H4', 'C2H6', 
